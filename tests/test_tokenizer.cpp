@@ -1,8 +1,6 @@
-#include "simple_tokenizer.cpp"
+#include <Tokenizers/simple_tokenizer.h>
 #include <cassert>
 #include <iostream>
-#include <string>
-#include <vector>
 
 void test_special_tokens_and_seeded_punctuation() {
     cfrost::SimpleTokenizer tok;

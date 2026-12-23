@@ -18,12 +18,17 @@ add_library(CFrost
     Models/sequential.cpp
     Optimizers/SGD.cpp
     Optimizers/AdamW.cpp
+    Tokenizers/simple_tokenizer.cpp
 )
 target_include_directories(CFrost
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
-add_executable(CFrostTests tests/testLR.cpp)
-target_link_libraries(CFrostTests PRIVATE CFrost)
+add_executable(CFrostLRTest tests/testLR.cpp)
+target_link_libraries(CFrostLRTest PRIVATE CFrost)
+
 add_executable(CFrostGradCheck tests/gradCheck.cpp)
 target_link_libraries(CFrostGradCheck PRIVATE CFrost)
+
+add_executable(CFrostTokenizerTest tests/test_tokenizer.cpp)
+target_link_libraries(CFrostTokenizerTest PRIVATE CFrost)
