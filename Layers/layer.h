@@ -1,21 +1,18 @@
 #pragma once
 #include <vector>
 #include <Tensor/tensor.h>
-#include <Optimizers/OptimizerBaseClass.h>
+#include "Parameter.h"
+
 class Layer {
 public:
-    std::vector<int> output_dims; // to pass into the next layer so it can form its parameter tensor. Used in build function of layers.
-    //for back prop
-    tensor last_output;
-    tensor last_input;
+    std::vector<int> output_dims; // set by build(), consumed by the next layer
+    //also allows for multi dim op
 
-    virtual void build(const std::vector<int>& prev_dim) = 0; ///accepts dims vector of prev tensor
-
-    virtual tensor backward(tensor& grad_op) = 0;
-
-    virtual void layerCompute(tensor &input_vals) = 0;
-
-    virtual void update(OptimizerBaseClass *optimizer, int layer_idx) = 0; //layer_idx is for stateful optims to know which layer's state to access
+    virtual void build(const std::vector<int>& prev_dim) = 0;//matches the prev layer op to current layer ip
+    virtual tensor forward(const tensor& input) = 0;   // caches what backward needs
+    virtual tensor backward(const tensor& grad_op) = 0; // returns dL/dinput
+    // composite layers (e.g. a transformer block) return their children's parameters too
+    virtual std::vector<Parameter*> parameters() { return {}; }
 
     virtual ~Layer() = default;
 };

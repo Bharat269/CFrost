@@ -1,101 +1,83 @@
 #include "sequential.h"
-#include <vector>
-#include <string>
 #include <algorithm>
-
-
-Seq::Seq(std::vector<int> single_input_dim, OptimizerBaseClass *model_optimizer, std::string Loss){
+#include <random>
+#include <stdexcept>
+//std::vector<Parameter*> params;
+Seq::Seq(std::vector<int> single_input_dim, OptimizerBaseClass* model_optimizer, std::string Loss) {
     loss = assignLoss(Loss);
-    input_dim=single_input_dim;
+    input_dim = single_input_dim;
     optimizer = model_optimizer;
 }
 void Seq::add(std::unique_ptr<Layer> layer) {
     layers.push_back(std::move(layer));
+    compiled = false;
 }
-void Seq::compile(){ // resize weight matrices of each layer
-    if(layers.size()==0) throw std::invalid_argument("No layers in sequential model.");
-    layers[0]->build(input_dim);
-    for(int i = 1;i<layers.size();i++){
-        layers[i]->build(layers[i-1]->output_dims);
+void Seq::compile() {// resize weight matrices of each layer
+    if (layers.empty()) throw std::invalid_argument("No layers in sequential model.");
+    params.clear();
+    std::vector<int> dims = input_dim;
+    for (auto& layer : layers) {
+        layer->build(dims);
+        dims = layer->output_dims;
+        for (Parameter* p : layer->parameters()) params.push_back(p);
     }
-    optimizer->initialize_state(this);
-    compiled=true;
+    compiled = true;
 }
 
-double Seq::onePassUpdate(tensor &input_vals, tensor &target){  //perform one pass through the neural net(fwd computation, back propogation, parameter update)
-    if(!compiled) throw std::invalid_argument("Model not compiled yet.");
+// accepts one sample (input_dim) or a batch with extra leading axes
+tensor Seq::forward(const tensor& input) {
+    if (!compiled) throw std::invalid_argument("Model not compiled yet.");
+    const auto& d = input.getDims();
+    if (d.size() < input_dim.size() || !std::equal(input_dim.rbegin(), input_dim.rend(), d.rbegin()))
+        throw std::invalid_argument("In Seq::forward(), input dimensions do not match the model input dimensions.");
+    tensor x = input;
+    for (auto& layer : layers) x = layer->forward(x);
+    return x;
+}
+
+double Seq::onePassUpdate(const tensor& input_vals, const tensor& target) { //perform one pass through the neural net(fwd computation, back propogation, parameter update)
     //forward pass
-    layers[0]->layerCompute(input_vals);
-    for(int i = 1;i<layers.size();i++){
-        layers[i]->layerCompute(layers[i-1]->last_output);
-    }
-    double l = loss->getError(target,layers[layers.size()-1]->last_output);
-    //backward pass
-    tensor gradient = loss->getGradient(layers[layers.size()-1]->last_output,target);
-    for(int i = layers.size() - 1; i >= 0; i--) {
-        gradient = layers[i]->backward(gradient);
-    }
-    //update weights and bias
-    for(int i = layers.size() - 1; i >= 0; i--) {
-        layers[i]->update(this->optimizer,i);
-    }
+    const tensor out = forward(input_vals);
+    //loss calc, last layer grad recieved from loss
+    const double l = loss->getError(target, out);
+    //backward
+    for (Parameter* p : params) p->grad.fill(0);
+    tensor gradient = loss->getGradient(out, target);
+    for (int i = static_cast<int>(layers.size()) - 1; i >= 0; --i) gradient = layers[i]->backward(gradient);
+    //update via optimizer
+    optimizer->step(params);
     return l;
 }
-double Seq::test(tensor &input_vals, tensor &target){
-    if(input_vals.getDims()!=input_dim) throw std::invalid_argument("In Seq::test(), he given input's dimensions do not match the pre defined input dimensions of the model.");
-    if(!compiled) throw std::invalid_argument("Model not compiled yet.");
-    layers[0]->layerCompute(input_vals);
-    for(int i = 1;i<layers.size();i++){
-        layers[i]->layerCompute(layers[i-1]->last_output);
-    }
-    double l = loss->getError(target,layers[layers.size()-1]->last_output);
-    return l;
+double Seq::test(const tensor& input_vals, const tensor& target) {
+    return loss->getError(target, forward(input_vals));
 }
-std::vector<std::pair<double,double>> Seq::fit(std::vector<tensor> &inputArray, std::vector<tensor> &targetArray, int epochs, bool shuffle, float split){
-    if(!compiled) throw std::invalid_argument("In Seq::fit(), Model not compiled yet.");
-    if(inputArray.size()!=targetArray.size()) throw std::invalid_argument("Seq::fit(), number of rows in input data and target data are not equal");
-    std::vector<std::pair<double,double>> history;
-    int train=split*inputArray.size();
-    std::vector<int> indices(inputArray.size());
-    std::random_device rd;
-    std::default_random_engine rng(rd());
-    for (size_t i = 0; i < indices.size(); ++i) indices[i] = i;
+tensor Seq::pred(const tensor& input_vals) { return forward(input_vals); }
 
-    for(int _ = 0;_<epochs;_++){
-        if(shuffle){
-            // Shuffle indices
-            std::shuffle(indices.begin(), indices.end(), rng);
-        }
-        double train_avg_error=0;
-        int i;
-        for(i = 0;i<train;i++){
-            int idx = indices[i];
-            tensor ip = inputArray[idx];
-            tensor op = targetArray[idx];
-            if(ip.getDims()!=input_dim) throw std::invalid_argument("Given input dimensions and model input dimensions dont match at index "+ std::to_string(idx));
-            train_avg_error += onePassUpdate(ip,op); //this one gets loss and updates
-        }
-        train_avg_error/=train;
-        double test_avg_error=0;
-        for(;i<inputArray.size();i++){
-            int idx = indices[i];
-            tensor ip = inputArray[idx];
-            tensor op = targetArray[idx];
-            if(ip.getDims()!=input_dim) throw std::invalid_argument("Given input dimensions and model input dimensions dont match at index "+ std::to_string(idx));
-            test_avg_error+=test(ip,op); //this one gets loss and doesnt update
-        }
-        test_avg_error/=(inputArray.size()-train);
-        history.push_back({train_avg_error,test_avg_error});
+std::vector<std::pair<double, double>> Seq::fit(std::vector<tensor>& inputArray, std::vector<tensor>& targetArray, int epochs, bool shuffle, float split) {
+    if (!compiled) throw std::invalid_argument("In Seq::fit(), Model not compiled yet.");
+    if (inputArray.size() != targetArray.size())
+        throw std::invalid_argument("Seq::fit(), number of rows in input data and target data are not equal");
+    const std::size_t train = static_cast<std::size_t>(split * inputArray.size());
+    if (train == 0 || train > inputArray.size()) throw std::invalid_argument("Seq::fit(), bad train split");
+
+    std::vector<std::size_t> indices(inputArray.size());
+    for (std::size_t i = 0; i < indices.size(); ++i) indices[i] = i;
+    std::mt19937 rng(std::random_device{}());
+    if (shuffle) std::shuffle(indices.begin(), indices.end(), rng); // pick the split ONCE, if you shuffle each epoch then eventually the model sees all the data
+
+    std::vector<std::pair<double, double>> history;
+    for (int e = 0; e < epochs; ++e) {
+        // Shuffle indices if needed
+        if (shuffle) std::shuffle(indices.begin(), indices.begin() + train, rng); // train part only
+        double train_err = 0, test_err = 0;
+        for (std::size_t i = 0; i < train; ++i)
+            //this one gets loss and updates
+            train_err += onePassUpdate(inputArray[indices[i]], targetArray[indices[i]]);
+        for (std::size_t i = train; i < indices.size(); ++i)
+            //this one gets loss but doesnt update
+            test_err += test(inputArray[indices[i]], targetArray[indices[i]]);
+        const std::size_t held = indices.size() - train;
+        history.push_back({train_err / train, held ? test_err / held : 0.0});
     }
     return history;
-}
-tensor Seq::pred(tensor input_vals){ 
-    if(input_vals.getDims()!=input_dim) throw std::invalid_argument("In Seq::pred(), he given input's dimensions do not match the pre defined input dimensions of the model.");
-    if(!compiled) throw std::invalid_argument("Model not compiled yet.");
-    if(input_vals.getDims()!=input_dim) throw std::invalid_argument("Given input dimensions and model input dimensions dont match");
-    layers[0]->layerCompute(input_vals);
-    for(int i = 1;i<layers.size();i++){
-        layers[i]->layerCompute(layers[i-1]->last_output);
-    }
-    return layers[layers.size()-1]->last_output;
 }

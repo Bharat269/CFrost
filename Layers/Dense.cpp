@@ -1,79 +1,53 @@
 #include "Dense.h"
 #include <MathModules/custommath.h>
-#include <string>
+#include <cmath>
 #include <stdexcept>
+/*inherited or created in .h file
+in LAYER.H
+std::vector<int> output_dims; // set by build(), consumed by the next layer
 
-#include <Activations\ActivationClasses.h>
-#include <random>
-
-//MEMBER vars AND INHERITED MEMEBER vars
-    // public:
-    // int size;  //neuron count
-    // inline static std::mt19937 generator{std::random_device{}()}; // random generator
-
-    // //layer data
-    // tensor weights; //2d tensor by size x input
-    // tensor bias;  //1 d tensor by size
-    // //std::vector<int> output_dims; inherited from layer
-
-    // //forward pass(preds)
-    // tensor last_raw_output;
-    // //tensor last_output; inherited from layer
-    // // tensor last_input; inherited from layer
-
-    // //gradient descent cache
-    // tensor grad_weights;
-    // tensor grad_bias;
-    // tensor grad_input;
-
-    // //base class activation pointer. inherited class will be assigned later.
-    // std::unique_ptr<ActivationBaseClass> activation;
-
-//Constructor
-Dense::Dense(int Size, std::string Activation){
-    size=Size;
-
-    last_output.setDim({size});
-    last_raw_output.setDim({size});
-    output_dims={size};
+in DENSE.H
+    tensor last_input;      // [N, in]
+    tensor last_raw_output; // [N, size]
+    std::vector<int> input_shape; will be set during build. from prev layer or model input for first layer
+    int size;
+    Parameter weights; // [size, in], param holds both the weight and its grad, therefore no need of separate weight and weight_grad
+    Parameter bias;    // [size]
+    std::unique_ptr<ActivationBaseClass> activation;
+*/
+Dense::Dense(int Size, std::string Activation) : size(Size) {
+    if (size <= 0) throw std::invalid_argument("In Dense::Dense(), size must be positive.");
     activation = assignActivation(Activation);
 }
-    
-void Dense::build(const std::vector<int> &prev_dim) { // resize and initialize all parameters. Called sequentially for all layers.
-    if(prev_dim.empty())throw std::invalid_argument("In Dense::build(), previous layer has no output dimensions.");
-    if(prev_dim.size()!=1) throw std::invalid_argument("In Dense::build(), output dimensions of the layer before a dense layer must be 1D."); //in case someone tries fitting a conv2d or pool layer without flattening ig
-    int in = prev_dim[0];
-    weights.setDim({size,in}); //input being scalar here is okk because dense will only have 1D
-    grad_weights.setDim({size,in});
-    bias.setDim({size});
-    grad_bias.setDim({size});
-    last_input.setDim({in});
-    grad_input.setDim({in});
-    weights.randomizeVal(size*in);
-}
-//backward pass of the dense layer type
-tensor Dense::backward(tensor &grad_op) {
-    // f'(raw output)
-    tensor delta = activation->returnDerivative(last_raw_output);
-    
-    // convert it into dL/dZ aka theta(delta here)
-    delta = multiply(delta,grad_op);
 
-    //dL/dW
-    grad_weights= outerProduct(delta,last_input);
-    //dL/dBias
-    grad_bias = delta;
-    //dL/dinput
-    grad_input = transposeMatMul(delta, weights);
-    return grad_input;
+void Dense::build(const std::vector<int>& prev_dim) {
+    if (prev_dim.empty()) throw std::invalid_argument("In Dense::build(), previous layer has no output dimensions.");
+    const int in = prev_dim.back();
+    output_dims = prev_dim;
+    output_dims.back() = size;
+    weights.init({size, in});
+    bias.init({size});
+    bias.decay = false;
+    weights.value.uniform(std::sqrt(scalar(6) / (in + size))); // Glorot uniform
 }
-void Dense::layerCompute(tensor &input)  { //forward pass calc
-    last_input.copyTensor(input);
-    last_raw_output=add(matMul( weights,input),bias);
-    last_output = activation->performActivation(last_raw_output);
 
+tensor Dense::forward(const tensor& input) {
+    const int in = weights.value.getDims()[1];
+    if (input.noDims() == 0 || input.getDims().back() != in)
+        throw std::invalid_argument("In Dense::forward(), last input dimension does not match weights.");
+    input_shape = input.getDims();
+    last_input = input.reshape({input.getSize() / in, in});
+    last_raw_output = add(matMul(last_input, weights.value, false, true), bias.value);
+
+    std::vector<int> out_shape = input_shape;
+    out_shape.back() = size;
+    return activation->performActivation(last_raw_output).view(out_shape);
 }
-void Dense::update(OptimizerBaseClass* optimizer, int layer_idx)  {
-    optimizer->update(weights,grad_weights,layer_idx);
-    optimizer->update(bias,grad_bias,layer_idx);
+
+tensor Dense::backward(const tensor& grad_op) {
+    const tensor g = grad_op.reshape(last_raw_output.getDims());
+    const tensor delta = activation->backward(last_raw_output, g);       // [N, size]
+    add_in_place(weights.grad, matMul(delta, last_input, true, false));  // delta^T x
+    add_in_place(bias.grad, sumRows(delta));
+    return matMul(delta, weights.value).view(input_shape);               // delta W
 }

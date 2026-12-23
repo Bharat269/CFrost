@@ -4,6 +4,11 @@ project(CFrost LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# without this the build is unoptimized (-O0) and very slow
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 add_library(CFrost
     Tensor/tensor.cpp
     Layers/Dense.cpp
@@ -12,14 +17,13 @@ add_library(CFrost
     LossClasses/LossClasses.cpp
     Models/sequential.cpp
     Optimizers/SGD.cpp
-)
-add_executable(CFrostTests
-    tests/testLR.cpp
-)
-target_link_libraries(CFrostTests
-    PRIVATE CFrost
+    Optimizers/AdamW.cpp
 )
 target_include_directories(CFrost
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
+add_executable(CFrostTests tests/testLR.cpp)
+target_link_libraries(CFrostTests PRIVATE CFrost)
+add_executable(CFrostGradCheck tests/gradCheck.cpp)
+target_link_libraries(CFrostGradCheck PRIVATE CFrost)

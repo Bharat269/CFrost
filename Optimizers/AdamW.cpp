@@ -1,11 +1,14 @@
 #include "AdamW.h"
-AdamW::AdamW(float learningRate, float Beta1, float Beta2, float Epsilon, float Lambda){
-    learning_rate=learningRate;
-    beta1 = Beta1;
-    beta2 = Beta2;
-    epsilon = Epsilon;
-    lambda = Lambda;
-}
-void AdamW::initialize_state(ModelBaseClass *model){
-    
+#include <MathModules/custommath.h>
+
+void AdamW::step(const std::vector<Parameter*>& params) {
+    ++t;
+    for (Parameter* p : params) {
+        State& s = state[p];
+        if (s.first_moment.getSize() == 0) {
+            s.first_moment = tensor(p->value.getDims());
+            s.second_moment = tensor(p->value.getDims());
+        }
+        adamwStep(p->value, p->grad, s.first_moment, s.second_moment, t, learning_rate, beta1, beta2, epsilon, p->decay ? lambda : scalar(0));
+    }
 }

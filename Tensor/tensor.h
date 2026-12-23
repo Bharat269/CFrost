@@ -1,32 +1,43 @@
 #pragma once
-#include <vector>
+#include <memory>
 #include <random>
-class tensor
-{
+#include <vector>
+#include "storage.h"
+
+// Copying a tensor is SHALLOW (shares storage). Use clone() for a deep copy.
+class tensor {
 private:
+    std::shared_ptr<Storage> storage; //polymorphed to detect CPU or GPU at runtime
     std::vector<int> dims;
-    std::vector<double> vals;
+    std::vector<int> strides;
+    int offset = 0;
     static std::mt19937 generator;
 public:
-    //constructors
-    tensor();
-    explicit tensor(const std::vector<int>& dimensions);
-    tensor(const std::vector<int>& dimensions,const std::vector<double>& values);
-    
-    int getSize() const ; //number of elements accoridng to dim
-    int noDims(); //return number of dimensions
-    int getIndex(const std::vector<int>& indices); //return flat index based on dimension indices
+    tensor() = default;
+    explicit tensor(const std::vector<int>& dimensions); // zero filled
+    tensor(const std::vector<int>& dimensions, const std::vector<scalar>& values);
 
-    double& getVal(const std::vector<int>& indices); //return value at given indices(dimension based not flat)
+    int getSize() const;
+    int noDims() const { return static_cast<int>(dims.size()); }
+    const std::vector<int>& getDims() const { return dims; }
+    const std::vector<int>& getStrides() const { return strides; }
+    Device device() const;
 
-    std::vector<int>& getDims();  //get dimensions array
-    const std::vector<int>& getDims() const; //get dimensions array (const overload)
-    std::vector<double>& getValArray(); //get flat value array 
-    const std::vector<double>& getValArray() const; //get flat value array (const overload)
+    bool isContiguous() const;  //check if physical structure matches logical structure
+    scalar* data();             // throws if not contiguous
+    const scalar* data() const; // throws if not contiguous
+    const scalar* rawData() const; // first element; pair with getStrides()
+    scalar& getVal(const std::vector<int>& indices) const; // CPU only
 
-    void setDim(std::vector<int> dimensions); //set dimensions and resize vals by flattened(dim)
-    void setVal(double x); //assign vals via single scalar
-    void setVal(std::vector<double> &temp); //assign vals by copying a flat vector
-    void copyTensor(tensor &temp); //copy a tensor
-    void randomizeVal(int length); //assign random values to
+    // no data movement
+    tensor view(const std::vector<int>& new_dims) const; // needs contiguous
+    tensor transpose(int a, int b) const;
+    // may copy
+    tensor contiguous() const;
+    tensor reshape(const std::vector<int>& new_dims) const { return contiguous().view(new_dims); }
+    tensor clone() const; // always a deep, contiguous copy
+
+    void fill(scalar x);
+    void uniform(scalar limit); // values in [-limit, limit]
+    static void seed(unsigned s) { generator.seed(s); }
 };

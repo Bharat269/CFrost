@@ -1,89 +1,118 @@
 #include "tensor.h"
+#include <algorithm>
 #include <stdexcept>
-#include <vector>
-#include <cmath>
-#include <random>
+#include <utility>
 
-
-//constructors
 std::mt19937 tensor::generator{std::random_device{}()};
-tensor::tensor(){
-    dims={};
-    vals={};
-}
-tensor::tensor(const std::vector<int>& dimensions) {
-    for (const int &x:dimensions) if(x<=0) throw std::invalid_argument("In Tensor::tensor(const std::vector<int>& dimensions), negative or zero dimensions are invalid.");
-    dims = dimensions;
-    vals.resize(getSize());
-}
-tensor::tensor(const std::vector<int>& dimensions,const std::vector<double>& values){
-    for (const int &x:dimensions) if(x<=0) throw std::invalid_argument("In Tensor::tensor(const std::vector<int>& dimensions,const std::vector<double>& values), negative or zero dimensions are invalid.");
-    dims = dimensions;
-    if (values.size() != getSize()){
-        throw std::invalid_argument("Tensor data size does not match dimensions");
+
+tensor::tensor(const std::vector<int>& dimensions) : dims(dimensions), strides(dimensions.size()) {
+    int n = 1;
+    for (int i = static_cast<int>(dims.size()) - 1; i >= 0; --i) {
+        if (dims[i] <= 0) throw std::invalid_argument("tensor: dimensions must be positive");
+        strides[i] = n;
+        n *= dims[i];
     }
-    vals = values;
+    storage = std::make_shared<CpuStorage>(n);
 }
 
-int tensor::getSize() const{ //number of elements accoridng to dim
-    int prod = 1;
-    for (const int& x : dims)prod *= x;
-    return prod;
+tensor::tensor(const std::vector<int>& dimensions, const std::vector<scalar>& values) : tensor(dimensions) {
+    if (static_cast<int>(values.size()) != getSize())
+        throw std::invalid_argument("tensor: data size does not match dimensions");
+    std::copy(values.begin(), values.end(), data());
 }
-int tensor::noDims(){//return number of dimensions
-    return dims.size();
+
+int tensor::getSize() const {
+    if (!storage) return 0;
+    int n = 1;
+    for (int d : dims) n *= d;
+    return n;
 }
-int tensor::getIndex(const std::vector<int>& indices){ //return flat index based on dimension indices
-    if (indices.size() != dims.size())
-    {
-        throw std::out_of_range("In tensor::getIndex, Tensor dimensions count do not match the number of given indices");
+
+Device tensor::device() const { return storage ? storage->device() : Device::CPU; }
+
+bool tensor::isContiguous() const {
+    int expected = 1;
+    for (int i = noDims() - 1; i >= 0; --i) {
+        if (dims[i] != 1 && strides[i] != expected) return false;
+        expected *= dims[i];
     }
-    int index = 0;
-    int stride = 1;
-    // Row-major indexing
-    for (int i = static_cast<int>(dims.size()) - 1;i >= 0;--i){
-        if(indices[i] < 0 || indices[i] >= dims[i]){
-            throw std::out_of_range("In tensor::getIndex, Tensor index out of bounds" );
+    return true;
+}
+
+const scalar* tensor::rawData() const {
+    if (!storage) throw std::logic_error("tensor: empty tensor has no data");
+    return storage->data() + offset;
+}
+
+const scalar* tensor::data() const {
+    if (!isContiguous()) throw std::logic_error("tensor::data: call contiguous() first");
+    return rawData();
+}
+scalar* tensor::data() { return const_cast<scalar*>(std::as_const(*this).data()); }
+
+scalar& tensor::getVal(const std::vector<int>& indices) const {
+    if (indices.size() != dims.size()) throw std::out_of_range("tensor::getVal: wrong number of indices");
+    if (device() != Device::CPU) throw std::logic_error("tensor::getVal: tensor is not on CPU");
+    int idx = 0;
+    for (std::size_t i = 0; i < dims.size(); ++i) {
+        if (indices[i] < 0 || indices[i] >= dims[i]) throw std::out_of_range("tensor::getVal: index out of bounds");
+        idx += indices[i] * strides[i];
+    }
+    return const_cast<scalar*>(rawData())[idx];
+}
+
+tensor tensor::view(const std::vector<int>& new_dims) const {
+    if (!isContiguous()) throw std::logic_error("tensor::view: tensor is not contiguous, use reshape()");
+    tensor out;
+    out.storage = storage;
+    out.offset = offset;
+    out.dims = new_dims;
+    out.strides.resize(new_dims.size());
+    int n = 1;
+    for (int i = static_cast<int>(new_dims.size()) - 1; i >= 0; --i) {
+        if (new_dims[i] <= 0) throw std::invalid_argument("tensor::view: dimensions must be positive");
+        out.strides[i] = n;
+        n *= new_dims[i];
+    }
+    if (n != getSize()) throw std::invalid_argument("tensor::view: element count must not change");
+    return out;
+}
+
+tensor tensor::transpose(int a, int b) const {
+    if (a < 0 || b < 0 || a >= noDims() || b >= noDims())
+        throw std::out_of_range("tensor::transpose: bad axis");
+    tensor out = *this;
+    std::swap(out.dims[a], out.dims[b]);
+    std::swap(out.strides[a], out.strides[b]);
+    return out;
+}
+
+tensor tensor::contiguous() const { return isContiguous() ? *this : clone(); }
+
+tensor tensor::clone() const {
+    if (!storage) return tensor();
+    if (device() != Device::CPU) throw std::logic_error("tensor::clone: only CPU is implemented");
+    tensor out(dims);
+    scalar* dst = out.data();
+    const scalar* src = rawData();
+    std::vector<int> idx(dims.size(), 0);
+    int pos = 0;
+    for (int n = 0, total = getSize(); n < total; ++n) {
+        dst[n] = src[pos];
+        for (int d = noDims() - 1; d >= 0; --d) { // odometer increment
+            pos += strides[d];
+            if (++idx[d] < dims[d]) break;
+            pos -= strides[d] * dims[d];
+            idx[d] = 0;
         }
-        index += indices[i] * stride;
-        stride *= dims[i];
     }
-    return index;
-}
-double& tensor::getVal(const std::vector<int>& indices){ //return value at given indices(dimension based not flat)
-    return vals[getIndex(indices)];
-}
-std::vector<int>& tensor::getDims(){  //get dimensions array
-    return dims;
-}
-const std::vector<int>& tensor::getDims()const { //get dimensions array (const overload)
-    return dims;
-}
-std::vector<double>& tensor::getValArray(){ //get flat value array 
-    return vals;
-}
-const std::vector<double>& tensor::getValArray() const { //get flat value array (const overload)
-    return vals;
-}
-void tensor::setDim(std::vector<int> dimensions){ //set dimensions and resize vals by flattened(dim)
-    for (int &x:dimensions) if(x<=0) throw std::invalid_argument("In Tensor::setDim(), negative or zero dimensions are invalid.");
-    dims =dimensions;
-    vals.resize(getSize());
-}
-void tensor::setVal(double x){ //assign vals via single scalar
-    for (double &y:vals) y=x;
-}
-void tensor::setVal(std::vector<double> &temp){ //assign vals by copying a flat vector
-    if(temp.size()!=getSize()) throw std::invalid_argument("In tensor::setVal, input data size does not match dimensions");
-    vals = temp;
-}
-void tensor::copyTensor(tensor &temp){ //copy a tensor
-    dims=temp.dims;
-    vals=temp.vals;
-}
-void tensor::randomizeVal(int length){ //assign random values to
-    double limit = std::sqrt(6.0 / (length));
-    std::uniform_real_distribution<double> distribution(-limit, limit);
-    for(double &x:vals) x = distribution(generator);
+    return out;
 }
 
+void tensor::fill(scalar x) { std::fill_n(data(), getSize(), x); }
+
+void tensor::uniform(scalar limit) {
+    std::uniform_real_distribution<scalar> dist(-limit, limit);
+    scalar* p = data();
+    for (int i = 0, n = getSize(); i < n; ++i) p[i] = dist(generator);
+}

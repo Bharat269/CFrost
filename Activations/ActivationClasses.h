@@ -1,29 +1,32 @@
 #pragma once
-#include <Tensor/tensor.h>
 #include <memory>
-class ActivationBaseClass{ //to enforce all classes and maintain consistency
-    public:
-    virtual ~ActivationBaseClass() = default;
-    virtual tensor performActivation(const tensor& input)=0;
-    virtual tensor returnDerivative(const tensor& input) = 0;
-};
-//ReLu definitions
-class relu: public ActivationBaseClass{
-    public:
-    tensor performActivation(const tensor& input) override;
-    tensor returnDerivative(const tensor &input) override;
-};
+#include <string>
+#include <Tensor/tensor.h>
 
-//Sigmoid definitions
-class sigmoid: public ActivationBaseClass{
-    public:
-    tensor performActivation(const tensor& input) override;
-    tensor returnDerivative(const tensor &input) override;
+class ActivationBaseClass {
+public:
+    virtual ~ActivationBaseClass() = default;
+    virtual tensor performActivation(const tensor& input) = 0;
+    virtual tensor backward(const tensor& input, const tensor& grad) = 0; // returns dL/dinput
 };
-//linear definitons
-class linear: public ActivationBaseClass{
-    public:
+class relu : public ActivationBaseClass {
+public:
     tensor performActivation(const tensor& input) override;
-    tensor returnDerivative(const tensor &input) override;
+    tensor backward(const tensor& input, const tensor& grad) override;
+};
+class sigmoid : public ActivationBaseClass {
+public:
+    tensor performActivation(const tensor& input) override;
+    tensor backward(const tensor& input, const tensor& grad) override;
+};
+class gelu : public ActivationBaseClass {
+public:
+    tensor performActivation(const tensor& input) override;
+    tensor backward(const tensor& input, const tensor& grad) override;
+};
+class linear : public ActivationBaseClass {
+public:
+    tensor performActivation(const tensor& input) override;
+    tensor backward(const tensor& input, const tensor& grad) override;
 };
 std::unique_ptr<ActivationBaseClass> assignActivation(std::string activation);
